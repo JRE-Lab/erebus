@@ -1,81 +1,93 @@
 # EREBUS
 
-**A recursive intelligence platform that generates, adversarially challenges, and continuously refines theories about world events.**
+EREBUS turns questions about world events into a tree of forecasts, checks each one against the news, and keeps score of how often it was right.
 
-> **Status:** This repository documents EREBUS's architecture and module layout. The core services are being ported in from an earlier prototype; the design, data model, and module boundaries below are stable. See the [Roadmap](#roadmap).
+![EREBUS showing a forecast about AI data centers and the forecasts that branch from it](docs/images/forecast-tree.png)
 
----
+*Real screenshot. EREBUS wrote these forecasts itself while running from June to October 2026.*
 
-## Overview
+## Why it matters
 
-EREBUS ingests real-world events and builds a recursive **Theory Tree** of competing explanations. Every theory is stress-tested by a **Shadow Board**: a panel of seven deception-analysis lenses drawn from structured intelligence-analysis tradecraft. Background workers continuously re-embed new information, surface related theories by vector similarity, and re-score the tree so its conclusions stay current.
+It is easy to get a language model to make confident predictions. It is hard to find out whether they were any good. EREBUS writes down each forecast with a deadline and a test for what would prove it true, then grades it later. The scoring is the point of the project.
 
-The goal is not to produce one confident answer, but to hold many explanations at once, attack each of them honestly, and track how well each survives scrutiny over time.
+## What I learned by running it
 
-## Core ideas
+I ran it on my own server and then checked its results. The database held 2,756 forecasts and about 161,000 news items.
 
-- **Theory Tree.** Each node is a hypothesis that can branch into sub-hypotheses. Expansion runs under explicit depth and branch budgets so the search stays bounded and legible.
-- **Shadow Board (seven lenses).** Each lens independently red-teams a theory for one specific failure mode and returns a structured verdict (verdict, severity, rationale). The seven lenses are source reliability, confirmation bias, denial and deception, analysis of competing hypotheses, incentive analysis, logical coherence, and base rates. See [`docs/shadow-board.md`](docs/shadow-board.md).
-- **Continuous refinement.** Workers embed events and theories into `pgvector`, link related theories by similarity, and re-run scoring as new evidence arrives.
+**It is not a good forecaster yet.** 365 forecasts were graded, but only 19 of them had been made before their own deadline. The model did not know today's date and kept writing deadlines that had already passed. On those 19, the average error score (Brier score) was 0.37. Always answering "50%" would score 0.25, and lower is better.
 
-## Tech stack
+Finding that led to these fixes, all in this repository:
 
-| Layer | Choice |
-|------|--------|
-| Frontend | Next.js (App Router), React, Tailwind |
-| API | Hono (TypeScript) |
-| Data | PostgreSQL 16 + pgvector |
-| LLM | Anthropic Claude API |
-| Workers | Node background workers + scheduler |
-| Monorepo | pnpm workspaces + Turborepo |
+- **Deadlines must be in the future.** The code enforces it, not just the prompt.
+- **Forecasts must be checkable.** Vague wording like "may rise" or "tensions escalate" is refused before it is saved.
+- **Forecasts freeze at their deadline.** Later news can no longer improve an old score. That leak had made the results look better than they were.
+- **The judge sees dates.** It must decide whether something happened by the deadline, not whether it ever happened.
+- **Headline scores leave out anything that was never a real forecast.**
 
-## Repository layout
-
-```
-erebus/
-├── apps/
-│   ├── web/                     Next.js dashboard (Theory Tree + Shadow Board UI)
-│   │   ├── app/                 routes: dashboard, theory detail
-│   │   ├── components/          TheoryTree, ShadowBoard, EventFeed
-│   │   └── lib/                 typed API client
-│   └── api/                     Hono API
-│       └── src/
-│           ├── routes/          theories, events, shadowboard
-│           ├── engine/          theory tree, recursion control, scoring
-│           ├── shadowboard/     board + the seven lenses
-│           └── llm/             Claude client + prompt templates
-├── packages/
-│   ├── db/                      schema, client, pgvector helpers, migrations
-│   └── core/                    shared domain types
-├── workers/                     theory refiner, embedding indexer, scheduler
-└── docs/                        architecture and Shadow Board notes
-```
+There is not enough new data yet to say whether these fixes improved accuracy.
 
 ## How it works
 
-1. Events are ingested and embedded into `pgvector`.
-2. The Theory Tree engine expands one or more root hypotheses, branching under depth and branch budgets.
-3. Each node is sent to the Shadow Board; the seven lenses red-team it in parallel and return verdicts.
-4. Scoring combines lens verdicts, supporting evidence, and novelty into a confidence score.
-5. Workers re-embed new events, link related theories, and re-score, keeping the tree current.
+1. You ask a question, or EREBUS suggests one from the news.
+2. A model writes a forecast: the outcome, a deadline, what would confirm it and what would refute it.
+3. Each forecast can branch into what might follow from it.
+4. News feeds come in. A model judges whether each story supports or weakens a forecast, and the probability moves.
+5. At the deadline the forecast is graded against dated evidence.
 
-## Quickstart
+Other parts:
+
+- **Shadow Board:** looks for deception. Who benefits, what is the counter-story, what might be a distraction?
+- **Competing hypotheses:** weighs rival explanations instead of defending one.
+- **Loom:** groups news stories and tracks how they spread between outlets.
+- **Spending limit:** every model call passes through one daily budget. If the budget cannot be read, calls stop.
+
+| Folder | What is in it |
+|---|---|
+| `apps/web` | Next.js site and Hono API |
+| `apps/worker` | Scheduled background work |
+| `packages/core` | Forecast tree, scoring, calibration, grading |
+| `packages/agents` | Claude and OpenAI calls, prompts |
+| `packages/shadowboard`, `packages/gametheory` | Deception and strategy analysis |
+| `packages/ingest`, `packages/loom`, `packages/market` | News, story tracking, prices |
+| `packages/db` | Postgres schema and migrations |
+
+## Setup
+
+You need Node.js 20.12 or newer, pnpm 9 and Docker.
 
 ```bash
-cp .env.example .env          # add your ANTHROPIC_API_KEY
-docker compose up -d          # Postgres (pgvector) + Redis
+git clone https://github.com/JRE-Lab/erebus.git
+cd erebus
 pnpm install
-pnpm dev                      # web + api
-pnpm workers                  # background refinement
+cp .env.example .env        # set EREBUS_PASS, or EREBUS_ALLOW_NO_AUTH=1 on your own computer
+docker compose up -d
+pnpm db:migrate
+pnpm db:seed
+pnpm dev
 ```
 
-## Roadmap
+Open http://localhost:3000. To pull news once, run `pnpm ingest`. To run the background loop, run `pnpm worker`.
 
-- [ ] Port the Theory Tree engine (expansion, branching, pruning)
-- [ ] Port the seven Shadow Board lenses
-- [ ] Wire continuous-refinement workers
-- [ ] Theory Tree visualization in the web app
-- [ ] Evaluation: track calibration of confidence scores against outcomes
+The site opens without any model key, but it needs an Anthropic or OpenAI key to write or judge forecasts. Those calls cost money, so set `DAILY_BUDGET_USD` first.
+
+## Status
+
+- Tested for this release: install, database setup, sample questions, news pull, type checks, site build and the tests below. The package audit reports no known vulnerabilities (December 2026).
+- Not tested for this release: calls to paid models, Docker images, Telegram alerts, and the video and voice tools in `packages/content`. For setup I used a local Postgres 16 with pgvector in place of the Docker one.
+- My server's private settings and database are not included.
+
+## Tests
+
+```bash
+pnpm typecheck
+pnpm test
+```
+
+The tests cover the checkable-forecast rules, the freeze at the deadline, calibration, news reading and the password gate. GitHub Actions also sets up a clean database and builds the site.
+
+## How it was built
+
+I designed, directed and tested this project, and built it with AI coding tools.
 
 ## License
 
