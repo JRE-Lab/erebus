@@ -1,17 +1,21 @@
-# deps / build
 node_modules/
+.pnpm-store/
 dist/
 .next/
 out/
-build/
-# env / secrets
+*.tsbuildinfo
 .env
 .env.local
-*.local
-# logs / os
+.env.*.local
+!.env.example
 *.log
+logs/
+.turbo/
 .DS_Store
-# python (workers/scripts)
-__pycache__/
-*.pyc
-.venv/
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+# Remotion / content render artifacts
+apps/web/out/
+packages/content/out/
